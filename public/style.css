@@ -288,6 +288,8 @@ iframe.loaded { display: block; }
   color: var(--text-muted);
   background: var(--bg-dark);
   gap: 12px;
+  text-align: center;
+  padding: 20px;
 }
 
 .empty-state h1 {
@@ -295,6 +297,13 @@ iframe.loaded { display: block; }
   font-weight: 300;
   color: var(--accent);
   margin: 0;
+}
+
+.empty-state .tagline {
+  color: var(--success);
+  font-size: 14px;
+  font-weight: 500;
+  margin: -8px 0 4px;
 }
 
 .empty-state p { margin: 0; font-size: 14px; }
