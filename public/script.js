@@ -17,7 +17,7 @@ let tabs = [];
 let activeTabId = null;
 let sessionId = 'session_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
 let currentIframe = null;
-let navigationHistory = new Map(); // tabId -> { back: [], forward: [], current: url }
+let navigationHistory = new Map();
 
 function createTab(url = '') {
   const id = Date.now() + '_' + Math.random().toString(36).substr(2, 5);
@@ -70,8 +70,6 @@ function switchTab(id) {
   const tab = tabs.find(t => t.id === id);
   
   renderTabs();
-  
-  // Hide error page
   errorPage.classList.remove('visible');
   
   if (tab && tab.url) {
@@ -82,48 +80,56 @@ function switchTab(id) {
   } else {
     addressInput.value = '';
     securityIcon.textContent = '🔒';
-    iframeContainer.innerHTML = `
-      <div class="empty-state">
-        <h1>Pixy</h1>
-        <p class="tagline">No annoying ads ever.</p>
-        <p>Enter a URL above to start browsing anonymously.</p>
-      </div>`;
+    showEmptyState();
     currentIframe = null;
     updateNavButtons();
   }
 }
 
+function showEmptyState() {
+  iframeContainer.innerHTML = `
+    <div class="empty-state">
+      <h1>Pixy</h1>
+      <p class="tagline">No annoying ads ever.</p>
+      <p>Enter a URL above to start browsing anonymously.</p>
+    </div>`;
+}
+
 function loadInIframe(url) {
+  console.log('[Pixy] Loading:', url);
   showLoading(true);
   errorPage.classList.remove('visible');
   
-  // Remove old iframe
   if (currentIframe) {
     currentIframe.remove();
     currentIframe = null;
   }
   
   const proxyUrl = `/proxy?url=${encodeURIComponent(url)}&session=${sessionId}`;
+  console.log('[Pixy] Proxy URL:', proxyUrl);
   
   const iframe = document.createElement('iframe');
   iframe.src = proxyUrl;
-  iframe.sandbox = 'allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-downloads allow-modals allow-top-navigation-by-user-activation';
+  iframe.sandbox = 'allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-downloads allow-modals allow-top-navigation-by-user-activation allow-popups-to-escape-sandbox';
   iframe.referrerPolicy = 'no-referrer-when-downgrade';
+  iframe.style.width = '100%';
+  iframe.style.height = '100%';
+  iframe.style.border = 'none';
+  iframe.style.background = 'white';
   
-  const timeout = setTimeout(() => {
-    if (iframe && !iframe.classList.contains('loaded')) {
-      showLoading(false);
-      showError('Connection timed out. The site may be unreachable.');
-    }
+  let loadTimeout = setTimeout(() => {
+    console.log('[Pixy] Load timeout');
+    showLoading(false);
+    showError('Connection timed out. The site may be unreachable or blocking proxy access.');
   }, 30000);
   
   iframe.onload = () => {
-    clearTimeout(timeout);
+    clearTimeout(loadTimeout);
+    console.log('[Pixy] Iframe onload fired');
     iframe.classList.add('loaded');
     showLoading(false);
     currentIframe = iframe;
     
-    // Update history
     const history = navigationHistory.get(activeTabId);
     if (history) {
       if (history.current && history.current !== url) {
@@ -133,13 +139,31 @@ function loadInIframe(url) {
       history.forward = [];
     }
     updateNavButtons();
+    
+    // Request title/favicon from iframe
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.postMessage({ type: 'getTitle' }, '*');
+      } catch (e) {
+        // Cross-origin, ignore
+      }
+    }, 500);
   };
   
-  iframe.onerror = () => {
-    clearTimeout(timeout);
+  iframe.onerror = (err) => {
+    clearTimeout(loadTimeout);
+    console.error('[Pixy] Iframe error:', err);
     showLoading(false);
     showError('Failed to load page. The site may be blocking proxy access.');
   };
+  
+  // Also listen for error events on the iframe
+  iframe.addEventListener('error', (e) => {
+    clearTimeout(loadTimeout);
+    console.error('[Pixy] Iframe error event:', e);
+    showLoading(false);
+    showError('Failed to load page. The site may be blocking proxy access.');
+  });
   
   iframeContainer.appendChild(iframe);
 }
@@ -159,9 +183,11 @@ function stopLoading() {
 }
 
 function showError(message) {
+  console.log('[Pixy] Showing error:', message);
   errorMessage.textContent = message;
   errorPage.classList.add('visible');
-  iframeContainer.querySelector('iframe')?.classList.remove('loaded');
+  const iframe = iframeContainer.querySelector('iframe');
+  if (iframe) iframe.classList.remove('loaded');
 }
 
 function closeTab(id) {
@@ -188,9 +214,11 @@ function handleGo() {
   let url = addressInput.value.trim();
   if (!url) return;
   
-  // Handle search queries
+  console.log('[Pixy] Navigating to:', url);
+  
+  // Handle search queries using Nurallm
   if (!url.includes('.') && !url.includes(':') && url.includes(' ')) {
-    url = `https://www.google.com/search?q=${encodeURIComponent(url)}`;
+    url = `https://www.nurallm.com/search?q=${encodeURIComponent(url)}`;
   } else if (!url.startsWith('http')) {
     url = 'https://' + url;
   }
@@ -258,9 +286,7 @@ function updateNavButtons() {
   reloadBtn.disabled = !activeTabId;
 }
 
-// Message handling from iframes
 window.addEventListener('message', (event) => {
-  // Only accept messages from our proxy origin
   if (event.origin !== window.location.origin) return;
   
   const data = event.data;
@@ -273,17 +299,12 @@ window.addEventListener('message', (event) => {
     case 'navigate':
       if (data.url) {
         activeTab.url = data.url;
-        activeTab.title = new URL(data.url).hostname;
+        try {
+          activeTab.title = new URL(data.url).hostname;
+        } catch {}
         addressInput.value = data.url;
         securityIcon.textContent = data.url.startsWith('https') ? '🔒' : '⚠️';
-        
-        // Handle POST navigation
-        if (data.method === 'POST' && data.body) {
-          // For POST, we'd need a different approach - for now just GET
-          loadInIframe(data.url);
-        } else {
-          loadInIframe(data.url);
-        }
+        loadInIframe(data.url);
       }
       break;
       
@@ -305,7 +326,6 @@ window.addEventListener('message', (event) => {
   }
 });
 
-// Event listeners
 goBtn.addEventListener('click', () => goBtn.onclick?.());
 addressInput.addEventListener('keypress', (e) => {
   if (e.key === 'Enter') handleGo();
@@ -322,11 +342,9 @@ retryBtn.addEventListener('click', () => {
   if (tab && tab.url) loadInIframe(tab.url);
 });
 
-// Initialize - set initial go button handler
 goBtn.onclick = handleGo;
 createTab();
 
-// Handle window focus for title updates
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && currentIframe) {
     currentIframe.contentWindow?.postMessage({ type: 'getTitle' }, '*');
