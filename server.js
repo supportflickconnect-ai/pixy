@@ -1,339 +1,340 @@
-const tabsBar = document.getElementById('tabs-bar');
-const addressInput = document.getElementById('address-input');
-const goBtn = document.getElementById('go-btn');
-const iframeContainer = document.getElementById('iframe-container');
-const errorPage = document.getElementById('error-page');
-const errorMessage = document.getElementById('error-message');
-const retryBtn = document.getElementById('retry-btn');
-const loadingIndicator = document.getElementById('loading-indicator');
-const securityIcon = document.getElementById('security-icon');
-const backBtn = document.getElementById('back-btn');
-const forwardBtn = document.getElementById('forward-btn');
-const reloadBtn = document.getElementById('reload-btn');
-const homeBtn = document.getElementById('home-btn');
-const newTabBtn = document.getElementById('new-tab-btn');
+const express = require('express');
+const path = require('path');
+const { URL } = require('url');
 
-let tabs = [];
-let activeTabId = null;
-let sessionId = 'session_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
-let currentIframe = null;
-let navigationHistory = new Map(); // tabId -> { back: [], forward: [], current: url }
+const app = express();
+const PORT = process.env.PORT || 3000;
 
-function createTab(url = '') {
-  const id = Date.now() + '_' + Math.random().toString(36).substr(2, 5);
-  const tab = {
-    id: id,
-    url: url,
-    title: url ? new URL(url).hostname : 'New Tab',
-    favicon: '',
-    history: { back: [], forward: [], current: url }
-  };
-  
-  tabs.push(tab);
-  navigationHistory.set(id, tab.history);
-  renderTabs();
-  switchTab(id);
-  return tab;
+// In-memory cookie store per session (in production, use Redis)
+const cookieJars = new Map();
+
+app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Helper: Get or create cookie jar for session
+function getCookieJar(sessionId) {
+  if (!cookieJars.has(sessionId)) {
+    cookieJars.set(sessionId, new Map());
+  }
+  return cookieJars.get(sessionId);
 }
 
-function renderTabs() {
-  tabsBar.innerHTML = '';
-  tabs.forEach(tab => {
-    const tabEl = document.createElement('div');
-    tabEl.className = `tab ${tab.id === activeTabId ? 'active' : ''}`;
-    tabEl.dataset.id = tab.id;
-    tabEl.innerHTML = `
-      <img class="tab-favicon" src="${tab.favicon || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><rect fill=%22%233d3d3d%22 width=%2216%22 height=%2216%22 rx=%222%22/></svg>'}" alt="">
-      <span class="tab-title">${escapeHtml(tab.title)}</span>
-      <span class="tab-close">×</span>
-    `;
-    tabEl.addEventListener('click', (e) => {
-      if (!e.target.classList.contains('tab-close')) switchTab(tab.id);
-    });
-    tabEl.querySelector('.tab-close').addEventListener('click', (e) => {
-      e.stopPropagation();
-      closeTab(tab.id);
-    });
-    tabsBar.appendChild(tabEl);
+// Helper: Parse cookies from header
+function parseCookies(cookieHeader) {
+  const cookies = new Map();
+  if (!cookieHeader) return cookies;
+  cookieHeader.split(';').forEach(c => {
+    const [key, ...val] = c.split('=');
+    cookies.set(key.trim(), val.join('=').trim());
   });
-  updateNavButtons();
+  return cookies;
 }
 
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
-}
-
-function switchTab(id) {
-  activeTabId = id;
-  const tab = tabs.find(t => t.id === id);
-  
-  renderTabs();
-  
-  // Hide error page
-  errorPage.classList.remove('visible');
-  
-  if (tab && tab.url) {
-    addressInput.value = tab.url;
-    securityIcon.textContent = tab.url.startsWith('https') ? '🔒' : '⚠️';
-    loadInIframe(tab.url);
-    updateNavButtons();
-  } else {
-    addressInput.value = '';
-    securityIcon.textContent = '🔒';
-    iframeContainer.innerHTML = `
-      <div class="empty-state">
-        <h1>Pixy</h1>
-        <p>Enter a URL above to start browsing anonymously.</p>
-      </div>`;
-    currentIframe = null;
-    updateNavButtons();
-  }
-}
-
-function loadInIframe(url) {
-  showLoading(true);
-  errorPage.classList.remove('visible');
-  
-  // Remove old iframe
-  if (currentIframe) {
-    currentIframe.remove();
-    currentIframe = null;
-  }
-  
-  const proxyUrl = `/proxy?url=${encodeURIComponent(url)}&session=${sessionId}`;
-  
-  const iframe = document.createElement('iframe');
-  iframe.src = proxyUrl;
-  iframe.sandbox = 'allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-downloads allow-modals allow-top-navigation-by-user-activation';
-  iframe.referrerPolicy = 'no-referrer-when-downgrade';
-  
-  iframe.onload = () => {
-    iframe.classList.add('loaded');
-    showLoading(false);
-    currentIframe = iframe;
-    
-    // Update history
-    const history = navigationHistory.get(activeTabId);
-    if (history) {
-      if (history.current && history.current !== url) {
-        history.back.push(history.current);
-      }
-      history.current = url;
-      history.forward = [];
-    }
-    updateNavButtons();
-  };
-  
-  iframe.onerror = () => {
-    showLoading(false);
-    showError('Failed to load page. The site may be blocking proxy access.');
-  };
-  
-  // Timeout fallback
-  const timeout = setTimeout(() => {
-    if (iframe && !iframe.classList.contains('loaded')) {
-      showLoading(false);
-      showError('Connection timed out. The site may be unreachable.');
-    }
-  }, 30000);
-  
-  iframe.onload = () => {
-    clearTimeout(timeout);
-    iframe.classList.add('loaded');
-    showLoading(false);
-    currentIframe = iframe;
-    updateNavButtons();
-  };
-  
-  iframeContainer.appendChild(iframe);
-}
-
-function showLoading(show) {
-  loadingIndicator.classList.toggle('active', show);
-  goBtn.textContent = show ? '✕' : 'Go';
-  goBtn.onclick = show ? stopLoading : handleGo;
-}
-
-function stopLoading() {
-  if (currentIframe) {
-    currentIframe.src = 'about:blank';
-  }
-  showLoading(false);
-  errorPage.classList.remove('visible');
-}
-
-function showError(message) {
-  errorMessage.textContent = message;
-  errorPage.classList.add('visible');
-  iframeContainer.querySelector('iframe')?.classList.remove('loaded');
-}
-
-function closeTab(id) {
-  const index = tabs.findIndex(t => t.id === id);
-  if (index === -1) return;
-  
-  tabs.splice(index, 1);
-  navigationHistory.delete(id);
-  
-  if (activeTabId === id) {
-    if (tabs.length > 0) {
-      const newIndex = Math.min(index, tabs.length - 1);
-      switchTab(tabs[newIndex].id);
-    } else {
-      activeTabId = null;
-      switchTab(null);
-    }
-  } else {
-    renderTabs();
-  }
-}
-
-function handleGo() {
-  let url = addressInput.value.trim();
-  if (!url) return;
-  
-  // Handle search queries
-  if (!url.includes('.') && !url.includes(':') && url.includes(' ')) {
-    url = `https://www.google.com/search?q=${encodeURIComponent(url)}`;
-  } else if (!url.startsWith('http')) {
-    url = 'https://' + url;
-  }
-
-  const activeTab = tabs.find(t => t.id === activeTabId);
-  if (activeTab) {
-    activeTab.url = url;
-    activeTab.title = new URL(url).hostname;
-  }
-  
-  switchTab(activeTabId);
-}
-
-function goBack() {
-  const history = navigationHistory.get(activeTabId);
-  if (history && history.back.length > 0) {
-    const current = history.current;
-    const prev = history.back.pop();
-    history.forward.unshift(current);
-    history.current = prev;
-    
-    const tab = tabs.find(t => t.id === activeTabId);
-    if (tab) {
-      tab.url = prev;
-      addressInput.value = prev;
-      loadInIframe(prev);
-    }
-    updateNavButtons();
-  }
-}
-
-function goForward() {
-  const history = navigationHistory.get(activeTabId);
-  if (history && history.forward.length > 0) {
-    const current = history.current;
-    const next = history.forward.shift();
-    history.back.push(current);
-    history.current = next;
-    
-    const tab = tabs.find(t => t.id === activeTabId);
-    if (tab) {
-      tab.url = next;
-      addressInput.value = next;
-      loadInIframe(next);
-    }
-    updateNavButtons();
-  }
-}
-
-function reload() {
-  const tab = tabs.find(t => t.id === activeTabId);
-  if (tab && tab.url) {
-    loadInIframe(tab.url);
-  }
-}
-
-function goHome() {
-  createTab('https://www.google.com');
-}
-
-function updateNavButtons() {
-  const history = navigationHistory.get(activeTabId);
-  backBtn.disabled = !history || history.back.length === 0;
-  forwardBtn.disabled = !history || history.forward.length === 0;
-  reloadBtn.disabled = !activeTabId;
-}
-
-// Message handling from iframes
-window.addEventListener('message', (event) => {
-  // Only accept messages from our proxy origin
-  if (event.origin !== window.location.origin) return;
-  
-  const data = event.data;
-  if (!data || !data.type) return;
-  
-  const activeTab = tabs.find(t => t.id === activeTabId);
-  if (!activeTab) return;
-  
-  switch (data.type) {
-    case 'navigate':
-      if (data.url) {
-        activeTab.url = data.url;
-        activeTab.title = new URL(data.url).hostname;
-        addressInput.value = data.url;
-        securityIcon.textContent = data.url.startsWith('https') ? '🔒' : '⚠️';
-        
-        // Handle POST navigation
-        if (data.method === 'POST' && data.body) {
-          // For POST, we'd need a different approach - for now just GET
-          loadInIframe(data.url);
-        } else {
-          loadInIframe(data.url);
+// Helper: Format cookies for request
+function formatCookies(cookieJar, url) {
+  const hostname = new URL(url).hostname;
+  const cookies = [];
+  for (const [key, { value, domain, path, expires, secure, httpOnly }] of cookieJar) {
+    if (hostname.endsWith(domain.replace(/^\./, ''))) {
+      if (!path || url.includes(path)) {
+        if (!expires || new Date(expires) > new Date()) {
+          if (!secure || url.startsWith('https:')) {
+            cookies.push(`${key}=${value}`);
+          }
         }
       }
-      break;
-      
-    case 'title':
-      if (data.title) {
-        activeTab.title = data.title;
-        const tabEl = tabsBar.querySelector(`[data-id="${activeTabId}"] .tab-title`);
-        if (tabEl) tabEl.textContent = data.title;
+    }
+  }
+  return cookies.join('; ');
+}
+
+// Helper: Rewrite HTML to proxy all resources
+function rewriteHtml(html, baseUrl, proxyPrefix, sessionId) {
+  const base = new URL(baseUrl);
+  
+  // Rewrite URLs in HTML attributes
+  return html
+    // href/src attributes
+    .replace(/(href|src|action|data-src|poster|background)=["']([^"']+)["']/gi, (match, attr, url) => {
+      try {
+        const absolute = new URL(url, base).href;
+        // Don't proxy data: blob: javascript: mailto: tel:
+        if (/^(data|blob|javascript|mailto|tel):/i.test(absolute)) return match;
+        return `${attr}="${proxyPrefix}?url=${encodeURIComponent(absolute)}&session=${sessionId}"`;
+      } catch { return match; }
+    })
+    // CSS url()
+    .replace(/url\(["']?([^"')]+)["']?\)/gi, (match, url) => {
+      try {
+        const absolute = new URL(url, base).href;
+        if (/^(data|blob):/i.test(absolute)) return match;
+        return `url("${proxyPrefix}?url=${encodeURIComponent(absolute)}&session=${sessionId}")`;
+      } catch { return match; }
+    })
+    // Form actions - ensure they go through proxy
+    .replace(/<form/gi, `<form data-proxy-session="${sessionId}"`)
+    // Add base tag to help with relative URLs
+    .replace(/<head>/i, `<head><base href="${base.origin}/">`);
+}
+
+// Main proxy endpoint with HTML rewriting
+app.get('/proxy', async (req, res) => {
+  const { url, session } = req.query;
+  const sessionId = session || 'default';
+
+  if (!url) {
+    return res.status(400).json({ error: 'Missing ?url= parameter' });
+  }
+
+  let targetUrl;
+  try {
+    targetUrl = decodeURIComponent(url);
+    new URL(targetUrl); // validate
+  } catch {
+    return res.status(400).json({ error: 'Invalid URL' });
+  }
+
+  // Block private/local addresses for security
+  const hostname = new URL(targetUrl).hostname;
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || 
+      hostname.startsWith('192.168.') || hostname.startsWith('10.') ||
+      hostname.startsWith('172.16.') || hostname.startsWith('172.17.') ||
+      hostname.startsWith('172.18.') || hostname.startsWith('172.19.') ||
+      hostname.startsWith('172.20.') || hostname.startsWith('172.21.') ||
+      hostname.startsWith('172.22.') || hostname.startsWith('172.23.') ||
+      hostname.startsWith('172.24.') || hostname.startsWith('172.25.') ||
+      hostname.startsWith('172.26.') || hostname.startsWith('172.27.') ||
+      hostname.startsWith('172.28.') || hostname.startsWith('172.29.') ||
+      hostname.startsWith('172.30.') || hostname.startsWith('172.31.') ||
+      hostname === '0.0.0.0' || hostname === '::1') {
+    return res.status(403).json({ error: 'Access to local addresses blocked' });
+  }
+
+  const cookieJar = getCookieJar(sessionId);
+  const cookieHeader = formatCookies(cookieJar, targetUrl);
+
+  try {
+    const response = await fetch(targetUrl, {
+      method: req.method,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': req.headers.accept || '*/*',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Accept-Encoding': 'gzip, deflate, br',
+        'Connection': 'keep-alive',
+        'Upgrade-Insecure-Requests': '1',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none',
+        'Sec-Fetch-User': '?1',
+        ...(cookieHeader && { 'Cookie': cookieHeader }),
+        ...(req.headers.referer && { 'Referer': req.headers.referer }),
+      },
+      redirect: 'manual', // Handle redirects ourselves
+    });
+
+    // Store cookies from response
+    const setCookieHeaders = response.headers.get('set-cookie');
+    if (setCookieHeaders) {
+      const cookies = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
+      cookies.forEach(cookieStr => {
+        const [keyVal, ...attrs] = cookieStr.split(';').map(s => s.trim());
+        const [key, value] = keyVal.split('=');
+        const cookie = { value };
+        attrs.forEach(attr => {
+          const [k, v] = attr.split('=');
+          if (k) cookie[k.toLowerCase()] = v || true;
+        });
+        cookie.domain = cookie.domain || hostname;
+        cookie.path = cookie.path || '/';
+        if (cookie.expires) cookie.expires = new Date(cookie.expires).toISOString();
+        cookieJar.set(key, cookie);
+      });
+    }
+
+    // Handle redirects
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location');
+      if (location) {
+        const redirectUrl = new URL(location, targetUrl).href;
+        return res.redirect(`/proxy?url=${encodeURIComponent(redirectUrl)}&session=${sessionId}`);
       }
-      break;
-      
-    case 'favicon':
-      if (data.href) {
-        activeTab.favicon = data.href;
-        const faviconEl = tabsBar.querySelector(`[data-id="${activeTabId}"] .tab-favicon`);
-        if (faviconEl) faviconEl.src = data.href;
+    }
+
+    // Strip problematic headers
+    const blockedHeaders = [
+      'content-security-policy',
+      'content-security-policy-report-only',
+      'x-frame-options',
+      'x-content-type-options',
+      'strict-transport-security',
+      'content-encoding', // We'll handle decompression
+      'transfer-encoding',
+    ];
+
+    response.headers.forEach((value, key) => {
+      if (!blockedHeaders.includes(key.toLowerCase())) {
+        res.set(key, value);
       }
-      break;
+    });
+
+    // Allow framing
+    res.set('Access-Control-Allow-Origin', '*');
+    res.set('X-Frame-Options', 'ALLOWALL');
+    res.set('Content-Security-Policy', "frame-ancestors *;");
+    res.status(response.status);
+
+    const contentType = response.headers.get('content-type') || '';
+    const isHtml = contentType.includes('text/html');
+    const isCss = contentType.includes('text/css');
+    const isJs = contentType.includes('javascript') || contentType.includes('application/js');
+
+    let body = await response.arrayBuffer();
+    let text = Buffer.from(body).toString('utf-8');
+
+    if (isHtml) {
+      text = rewriteHtml(text, targetUrl, '/proxy', sessionId);
+      // Inject script for communication with parent
+      text = text.replace(/<\/head>/i, `
+        <script>
+          (function() {
+            // Rewrite all links/forms to use proxy
+            document.addEventListener('click', function(e) {
+              const a = e.target.closest('a');
+              if (a && a.href && !a.href.startsWith('${window.location.origin}/proxy')) {
+                e.preventDefault();
+                window.top.postMessage({ type: 'navigate', url: a.href }, '*');
+              }
+            }, true);
+            
+            document.addEventListener('submit', function(e) {
+              const form = e.target.closest('form');
+              if (form && !form.action.includes('/proxy')) {
+                e.preventDefault();
+                const formData = new FormData(form);
+                const params = new URLSearchParams(formData);
+                const action = new URL(form.action, window.location.href).href;
+                window.top.postMessage({ 
+                  type: 'navigate', 
+                  url: action + (form.method === 'GET' ? '?' + params : ''),
+                  method: form.method,
+                  body: form.method === 'POST' ? params.toString() : null
+                }, '*');
+              }
+            }, true);
+            
+            // Report title changes
+            const observer = new MutationObserver(() => {
+              window.top.postMessage({ type: 'title', title: document.title }, '*');
+            });
+            observer.observe(document.querySelector('title') || document.head, { childList: true });
+            window.top.postMessage({ type: 'title', title: document.title }, '*');
+            
+            // Report favicon
+            const favicon = document.querySelector('link[rel*="icon"]');
+            if (favicon) {
+              window.top.postMessage({ type: 'favicon', href: favicon.href }, '*');
+            }
+          })();
+        </script>
+      </head>`, text);
+    } else if (isCss) {
+      // Rewrite URLs in CSS
+      text = rewriteHtml(text, targetUrl, '/proxy', sessionId);
+    }
+
+    res.send(text);
+  } catch (err) {
+    console.error('Proxy error:', err.message);
+    res.status(502).json({ 
+      error: 'Proxy error', 
+      message: err.message,
+      url: targetUrl 
+    });
   }
 });
 
-// Event listeners
-goBtn.addEventListener('click', () => goBtn.onclick?.());
-addressInput.addEventListener('keypress', (e) => {
-  if (e.key === 'Enter') handleGo();
-});
+// Handle POST requests (form submissions)
+app.post('/proxy', async (req, res) => {
+  const { url, session } = req.query;
+  const sessionId = session || 'default';
 
-backBtn.addEventListener('click', goBack);
-forwardBtn.addEventListener('click', goForward);
-reloadBtn.addEventListener('click', reload);
-homeBtn.addEventListener('click', goHome);
-newTabBtn.addEventListener('click', () => createTab());
+  if (!url) return res.status(400).json({ error: 'Missing ?url=' });
 
-retryBtn.addEventListener('click', () => {
-  const tab = tabs.find(t => t.id === activeTabId);
-  if (tab && tab.url) loadInIframe(tab.url);
-});
-
-// Initialize
-createTab();
-
-// Handle window focus for title updates
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && currentIframe) {
-    currentIframe.contentWindow?.postMessage({ type: 'getTitle' }, '*');
+  let targetUrl;
+  try {
+    targetUrl = decodeURIComponent(url);
+  } catch {
+    return res.status(400).json({ error: 'Invalid URL' });
   }
+
+  const cookieJar = getCookieJar(sessionId);
+  const cookieHeader = formatCookies(cookieJar, targetUrl);
+
+  try {
+    const response = await fetch(targetUrl, {
+      method: 'POST',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        ...(cookieHeader && { 'Cookie': cookieHeader }),
+        'Origin': new URL(targetUrl).origin,
+        'Referer': targetUrl,
+      },
+      body: new URLSearchParams(req.body).toString(),
+      redirect: 'manual',
+    });
+
+    // Handle cookies, redirects, etc. (same as GET)
+    const setCookieHeaders = response.headers.get('set-cookie');
+    if (setCookieHeaders) {
+      const cookies = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
+      cookies.forEach(cookieStr => {
+        const [keyVal, ...attrs] = cookieStr.split(';').map(s => s.trim());
+        const [key, value] = keyVal.split('=');
+        const cookie = { value };
+        attrs.forEach(attr => {
+          const [k, v] = attr.split('=');
+          if (k) cookie[k.toLowerCase()] = v || true;
+        });
+        cookie.domain = cookie.domain || new URL(targetUrl).hostname;
+        cookie.path = cookie.path || '/';
+        if (cookie.expires) cookie.expires = new Date(cookie.expires).toISOString();
+        cookieJar.set(key, cookie);
+      });
+    }
+
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location');
+      if (location) {
+        const redirectUrl = new URL(location, targetUrl).href;
+        return res.redirect(`/proxy?url=${encodeURIComponent(redirectUrl)}&session=${sessionId}`);
+      }
+    }
+
+    const blockedHeaders = ['content-security-policy', 'x-frame-options', 'content-encoding', 'transfer-encoding'];
+    response.headers.forEach((value, key) => {
+      if (!blockedHeaders.includes(key.toLowerCase())) res.set(key, value);
+    });
+
+    res.set('Access-Control-Allow-Origin', '*');
+    res.set('X-Frame-Options', 'ALLOWALL');
+    res.status(response.status);
+
+    const text = await response.text();
+    res.send(text);
+  } catch (err) {
+    res.status(502).json({ error: 'Proxy error', message: err.message });
+  }
+});
+
+// Session cleanup endpoint
+app.delete('/session/:id', (req, res) => {
+  cookieJars.delete(req.params.id);
+  res.json({ success: true });
+});
+
+app.listen(PORT, () => {
+  console.log(`Pixy server running at http://localhost:${PORT}`);
 });
