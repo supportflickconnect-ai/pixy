@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pixy | Private Proxy</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="browser-container">
+    <!-- Browser Toolbar -->
+    <header class="toolbar">
+      <div class="window-controls">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      
+      <div class="navigation">
+        <button id="back-btn" title="Back" disabled>←</button>
+        <button id="forward-btn" title="Forward" disabled>→</button>
+        <button id="reload-btn" title="Reload">⟳</button>
+        <button id="home-btn" title="Home">⌂</button>
+      </div>
+
+      <div class="tabs-container" id="tabs-bar">
+        <div class="tab active" data-id="1">
+          <img class="tab-favicon" src="" alt="">
+          <span class="tab-title">New Tab</span>
+          <span class="tab-close">×</span>
+        </div>
+      </div>
+      <button id="new-tab-btn" class="new-tab-btn" title="New Tab">+</button>
+
+      <div class="address-bar-container">
+        <div class="address-wrapper">
+          <span class="security-icon" id="security-icon">🔒</span>
+          <input type="text" id="address-input" placeholder="Enter URL (e.g. google.com) or search..." />
+          <span class="loading-indicator" id="loading-indicator"></span>
+        </div>
+        <button id="go-btn">Go</button>
+      </div>
+    </header>
+
+    <!-- Browser Viewport -->
+    <main class="viewport">
+      <div id="iframe-container">
+        <div class="empty-state">
+          <h1>Pixy</h1>
+          <p>Enter a URL above to start browsing anonymously.</p>
+        </div>
+      </div>
+      <div class="error-page" id="error-page" style="display: none;">
+        <div class="error-content">
+          <h2>Unable to load page</h2>
+          <p id="error-message"></p>
+          <button id="retry-btn">Try Again</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
