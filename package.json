@@ -1,0 +1,15 @@
+{
+  "name": "pixy-proxy",
+  "version": "2.0.0",
+  "description": "Robust private proxy browser",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "http-proxy-middleware": "^2.0.6",
+    "ws": "^8.14.2"
+  }
+}
