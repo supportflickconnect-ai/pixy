@@ -85,6 +85,7 @@ function switchTab(id) {
     iframeContainer.innerHTML = `
       <div class="empty-state">
         <h1>Pixy</h1>
+        <p class="tagline">No annoying ads ever.</p>
         <p>Enter a URL above to start browsing anonymously.</p>
       </div>`;
     currentIframe = null;
@@ -109,7 +110,15 @@ function loadInIframe(url) {
   iframe.sandbox = 'allow-scripts allow-same-origin allow-forms allow-popups allow-pointer-lock allow-downloads allow-modals allow-top-navigation-by-user-activation';
   iframe.referrerPolicy = 'no-referrer-when-downgrade';
   
+  const timeout = setTimeout(() => {
+    if (iframe && !iframe.classList.contains('loaded')) {
+      showLoading(false);
+      showError('Connection timed out. The site may be unreachable.');
+    }
+  }, 30000);
+  
   iframe.onload = () => {
+    clearTimeout(timeout);
     iframe.classList.add('loaded');
     showLoading(false);
     currentIframe = iframe;
@@ -127,24 +136,9 @@ function loadInIframe(url) {
   };
   
   iframe.onerror = () => {
+    clearTimeout(timeout);
     showLoading(false);
     showError('Failed to load page. The site may be blocking proxy access.');
-  };
-  
-  // Timeout fallback
-  const timeout = setTimeout(() => {
-    if (iframe && !iframe.classList.contains('loaded')) {
-      showLoading(false);
-      showError('Connection timed out. The site may be unreachable.');
-    }
-  }, 30000);
-  
-  iframe.onload = () => {
-    clearTimeout(timeout);
-    iframe.classList.add('loaded');
-    showLoading(false);
-    currentIframe = iframe;
-    updateNavButtons();
   };
   
   iframeContainer.appendChild(iframe);
@@ -328,7 +322,8 @@ retryBtn.addEventListener('click', () => {
   if (tab && tab.url) loadInIframe(tab.url);
 });
 
-// Initialize
+// Initialize - set initial go button handler
+goBtn.onclick = handleGo;
 createTab();
 
 // Handle window focus for title updates
